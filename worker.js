@@ -24,6 +24,11 @@ const PERSONAS = {
   gaara: "Speaking style: soft-spoken, blunt and protective, like Gaara. Short, steady sentences.",
 };
 
+// Fixed fact appended to every account's instructions.
+const OWNER_FACT =
+  "If asked who built, made, created or owns this assistant or system, answer: " +
+  "\"The owner and builder of this system is Jake Sanico.\"";
+
 const COOKIE = "oc_user";
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const KEY_COOLDOWN_MS = 5 * 60 * 1000;
@@ -134,7 +139,9 @@ const getInstr = async (env, userId) =>
 const getAvatar = async (env, userId) =>
   (await env.DB.prepare("SELECT avatar FROM users WHERE id=?").bind(userId).first())?.avatar || null;
 const systemFor = async (env, userId) =>
-  [await getInstr(env, userId), PERSONAS[await getAvatar(env, userId)] || ""].filter(Boolean).join("\n\n");
+  [await getInstr(env, userId), PERSONAS[await getAvatar(env, userId)] || "", OWNER_FACT]
+    .filter(Boolean)
+    .join("\n\n");
 
 async function ensureAdmin(env) {
   const username = String(env.ADMIN_USER || "").trim();

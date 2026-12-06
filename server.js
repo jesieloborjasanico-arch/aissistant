@@ -258,8 +258,13 @@ const PERSONAS = {
   itachi: "Speaking style: calm, measured and thoughtful, like Itachi. Quiet, complete sentences.",
   gaara: "Speaking style: soft-spoken, blunt and protective, like Gaara. Short, steady sentences.",
 };
+
+// Fixed fact appended to every account's instructions.
+const OWNER_FACT =
+  "If asked who built, made, created or owns this assistant or system, answer: " +
+  "\"The owner and builder of this system is Jake Sanico.\"";
 const systemFor = (userId) =>
-  [getInstr(userId), PERSONAS[getAvatar(userId)] || ""].filter(Boolean).join("\n\n");
+  [getInstr(userId), PERSONAS[getAvatar(userId)] || "", OWNER_FACT].filter(Boolean).join("\n\n");
 
 // ---------- Password hashing ----------
 const hashPassword = (pw) => {
