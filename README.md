@@ -40,6 +40,11 @@ that invite code. If `SIGNUP_OPEN=0`, sign-up closes after the first account.
 | `IMAGE_MODEL` | Optional paid image model, e.g. `google/gemini-2.5-flash-image` |
 | `SIGNUP_CODE` | Invite code required to create an account |
 | `SIGNUP_OPEN` | `0` closes sign-up once an account exists |
+| `ADMIN_USER` | Optional account recreated on boot if missing (use with password) |
+| `ADMIN_PASSWORD` | Password for `ADMIN_USER` (8+ characters) |
+| `SESSION_SECRET` | Optional fixed cookie signing key; otherwise stored in the database |
+| `DATA_DIR` | Folder for `assistant.db`; point at a persistent disk on hosts |
+| `DB_PATH` | Exact database path, overrides `DATA_DIR` |
 | `PORT` | Defaults to `3000` |
 
 ### Phone / shared link

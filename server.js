@@ -6,6 +6,10 @@ import crypto from "node:crypto";
 import path from "node:path";
 import fs from "node:fs";
 
+// Absolute project root, so static files and the DB resolve the same no matter
+// what working directory the host starts us from.
+const ROOT = import.meta.dirname;
+
 // Default models per provider. Set MODEL in .env to override.
 // One or more OpenRouter keys, comma/space separated. Tried in order; a key that
 // hits auth, credit, rate-limit or network errors is rested for 5 minutes.
@@ -23,8 +27,11 @@ const DEFAULT_INSTR =
   "Give the answer or draft first, then offer to adjust.";
 
 if (!OPENROUTER_KEYS.length && !process.env.ANTHROPIC_API_KEY) {
-  console.error("Missing OPENROUTER_API_KEYS (or ANTHROPIC_API_KEY) in .env");
-  process.exit(1);
+  // Do not crash: a missing key on a host used to kill the whole app, which
+  // looked like "login is broken". Chat simply reports the problem instead.
+  console.error(
+    "WARNING: no OPENROUTER_API_KEYS / ANTHROPIC_API_KEY set. The app will run, but chat will fail until a key is added."
+  );
 }
 
 const client = process.env.ANTHROPIC_API_KEY ? new Anthropic() : null;
@@ -97,7 +104,7 @@ async function complete(system, messages) {
 
 // ---------- Image generation ----------
 const IMAGE_MODEL = process.env.IMAGE_MODEL || "";
-const GEN_DIR = path.join(process.cwd(), "public", "generated");
+const GEN_DIR = path.join(ROOT, "public", "generated");
 fs.mkdirSync(GEN_DIR, { recursive: true });
 
 function saveImageBuffer(buf, ext = "jpg") {
@@ -175,9 +182,22 @@ async function generateImage(prompt) {
 
 const app = express();
 app.use(express.json({ limit: "1mb" }));
+// Hosts (Render, Railway, Fly, Cloudflare) terminate TLS and forward the real
+// client IP. Without this every visitor shares the proxy IP and trips the
+// login rate limit, which looks like "nobody can sign in".
+app.set("trust proxy", 1);
+
+// ---------- Storage location ----------
+// Set DATA_DIR (or DB_PATH) to a mounted persistent disk on the host, otherwise
+// the database lives next to the code and resets on every redeploy.
+const DATA_DIR = process.env.DATA_DIR || ROOT;
+const DB_PATH = process.env.DB_PATH || path.join(DATA_DIR, "assistant.db");
+try {
+  fs.mkdirSync(path.dirname(path.resolve(DB_PATH)), { recursive: true });
+} catch {}
 
 // ---------- Database ----------
-const db = new Database("assistant.db");
+const db = new Database(DB_PATH);
 db.pragma("journal_mode = WAL");
 db.exec(`
 CREATE TABLE IF NOT EXISTS users (
@@ -209,6 +229,10 @@ CREATE TABLE IF NOT EXISTS user_settings (
   key TEXT NOT NULL,
   value TEXT NOT NULL,
   PRIMARY KEY (user_id, key)
+);
+CREATE TABLE IF NOT EXISTS meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_messages_user ON messages(user_id, id);
 `);
@@ -251,7 +275,18 @@ const checkPassword = (pw, stored) => {
 };
 
 // ---------- Sessions (stateless, signed) ----------
-const SESSION_SECRET = crypto.randomBytes(32).toString("hex");
+// The signing secret must survive restarts. A fresh random secret on every boot
+// silently logs everyone out (and on hosts that sleep, makes login look broken).
+// Prefer SESSION_SECRET from the environment, otherwise keep one in the database.
+const SESSION_SECRET = (() => {
+  const fromEnv = String(process.env.SESSION_SECRET || "").trim();
+  if (fromEnv) return fromEnv;
+  const row = db.prepare("SELECT value FROM meta WHERE key='session_secret'").get();
+  if (row?.value) return row.value;
+  const fresh = crypto.randomBytes(32).toString("hex");
+  db.prepare("INSERT INTO meta (key, value) VALUES ('session_secret', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(fresh);
+  return fresh;
+})();
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const versionOf = (passHash) =>
   crypto.createHash("sha256").update(passHash).digest("base64url").slice(0, 16);
@@ -293,6 +328,27 @@ const users = () => db.prepare("SELECT count(*) c FROM users").get().c;
 const signupOpen = () => process.env.SIGNUP_OPEN !== "0" || users() === 0;
 const signupCode = process.env.SIGNUP_CODE || "";
 
+// Optional owner bootstrap. Hosts that wipe their disk on redeploy (free tiers)
+// start with an empty database, so an existing login stops working. Set
+// ADMIN_USER + ADMIN_PASSWORD in the host's environment and the account is
+// recreated automatically whenever it is missing.
+try {
+  const adminUser = String(process.env.ADMIN_USER || "").trim();
+  const adminPass = String(process.env.ADMIN_PASSWORD || "");
+  if (adminUser && adminPass.length >= 8) {
+    const exists = db.prepare("SELECT 1 FROM users WHERE username=?").get(adminUser);
+    if (!exists) {
+      db.prepare("INSERT INTO users (username, pass_hash) VALUES (?, ?)").run(
+        adminUser,
+        hashPassword(adminPass)
+      );
+      console.log("Created owner account from ADMIN_USER: " + adminUser);
+    }
+  }
+} catch (e) {
+  console.error("ADMIN_USER bootstrap failed:", e.message || e);
+}
+
 // Chooseable assistant characters (files live in public/chars).
 const AVATARS = ["orb", "naruto", "sasuke", "itachi", "gaara"];
 
@@ -306,7 +362,7 @@ const PUBLIC_FILES = new Set([
   "/icon-512.png",
   "/icon-maskable-512.png",
 ]);
-const authPage = path.join(process.cwd(), "public", "login.html");
+const authPage = path.join(ROOT, "public", "login.html");
 
 app.get(["/login", "/signup"], (req, res) => {
   const user = currentUser(req);
@@ -375,6 +431,10 @@ app.post("/api/signup", (req, res) => {
 app.post("/api/login", (req, res) => {
   const ip = req.ip || "local";
   if (blocked(ip)) return res.status(429).json({ error: "Too many attempts. Wait 10 minutes." });
+  if (users() === 0)
+    return res.status(409).json({
+      error: "This server has no accounts yet. Open Create account to make the first one.",
+    });
   const username = String(req.body?.username || "").trim();
   const password = String(req.body?.password || "");
   const user = db
@@ -490,7 +550,7 @@ app.put("/api/settings", (req, res) => {
   res.json({ instructions: v });
 });
 
-app.use(express.static("public"));
+app.use(express.static(path.join(ROOT, "public")));
 
 app.listen(process.env.PORT || 3000, () =>
   console.log("Assistant running on http://localhost:" + (process.env.PORT || 3000))
