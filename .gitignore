@@ -13,3 +13,6 @@ public/generated/*
 !public/generated/.gitkeep
 
 node_modules/
+.wrangler/
+.dev.vars
+

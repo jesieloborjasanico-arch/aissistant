@@ -58,10 +58,40 @@ node tunnel.js        # keeps a public https link alive, writes tunnel-url.txt
 tunnel hostname to change when it restarts — install the PWA from a stable
 tunnel or deployment if the phone icon must survive.
 
+### Cloudflare Workers (permanent, PC can be off)
+
+Cloudflare Pages alone cannot run the Express server. Use the Workers build in
+`worker.js`, which stores data in D1 and serves the same `public/` UI.
+
+```bash
+npm install
+npx wrangler login
+npx wrangler d1 create aissistant          # copy the database_id into wrangler.jsonc
+npx wrangler d1 migrations apply aissistant --remote
+npx wrangler secret put SESSION_SECRET     # any long random string
+npx wrangler secret put OPENROUTER_API_KEYS
+npx wrangler secret put SIGNUP_CODE        # optional
+npx wrangler deploy
+```
+
+Result: `https://aissistant.<your-subdomain>.workers.dev` — permanent, HTTPS,
+works with the phone off. To make an account survive a fresh database, also set
+`ADMIN_USER` and `ADMIN_PASSWORD` secrets; the account is created on first load.
+
+Notes for Workers:
+- Passwords are salted HMAC-SHA256 keyed with `PASSWORD_PEPPER` (falls back to
+  `SESSION_SECRET`) because PBKDF2 exceeds the Workers free-plan CPU limit.
+  Accounts from the Node/SQLite build must sign up again on Workers.
+- `/image` returns a Pollinations URL instead of saving a local file.
+- Set secrets in the dashboard: Worker → Settings → Variables and Secrets.
+
 ## Project layout
 
 ```
-server.js            Express API: auth, chat, images, per-user data
+server.js            Express API for local Node use
+worker.js            Cloudflare Workers API + D1 + static assets
+migrations/          D1 schema
+wrangler.jsonc       Worker config
 tunnel.js            Cloudflare quick-tunnel watchdog
 launch.vbs           Windows launcher (server + app window + tunnel)
 start-tunnel.vbs     Starts tunnel.js hidden
