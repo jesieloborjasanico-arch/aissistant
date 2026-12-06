@@ -1,0 +1,15 @@
+# secrets and local state
+.env
+assistant.db
+assistant.db-wal
+assistant.db-shm
+*.log
+tunnel.pid
+tunnel-url.txt
+test-*
+
+# generated pictures (user content)
+public/generated/*
+!public/generated/.gitkeep
+
+node_modules/

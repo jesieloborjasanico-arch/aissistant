@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>My Assistant</title>
+<meta name="description" content="Private chat assistant with saved history and custom instructions.">
+<meta name="theme-color" content="#e0663a">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Assistant">
+<style>
+:root{
+  --bg:#f6f3ee;--glow1:#ffd9c2;--glow2:#d9d4ff;--surface:rgba(255,255,255,.78);
+  --text:#201d1a;--muted:#78726a;--a1:#e0663a;--a2:#8b5cf6;--on:#fff;
+  --border:rgba(0,0,0,.08);--user:linear-gradient(135deg,#e0663a,#c9487f);
+  --shadow:0 8px 30px rgba(60,40,20,.10);
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#15131a;--glow1:#3b2018;--glow2:#26204a;--surface:rgba(40,36,48,.72);
+    --text:#f1eee9;--muted:#a29cab;--border:rgba(255,255,255,.09);
+    --shadow:0 8px 30px rgba(0,0,0,.4);color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#15131a;--glow1:#3b2018;--glow2:#26204a;--surface:rgba(40,36,48,.72);
+  --text:#f1eee9;--muted:#a29cab;--border:rgba(255,255,255,.09);
+  --shadow:0 8px 30px rgba(0,0,0,.4);color-scheme:dark;
+}
+html{scroll-padding-top:env(safe-area-inset-top,0px);height:100%}
+*{box-sizing:border-box}
+body{
+  margin:0;height:100%;color:var(--text);font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif;
+  box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px);
+  padding-bottom:env(safe-area-inset-bottom,0px);
+  background:
+    radial-gradient(600px 400px at 10% 0%,var(--glow1),transparent 70%),
+    radial-gradient(600px 450px at 100% 100%,var(--glow2),transparent 70%),
+    var(--bg);
+}
+#app{display:flex;flex-direction:column;height:100%;max-width:780px;margin:0 auto}
+header{
+  display:flex;align-items:center;justify-content:space-between;margin:12px 14px 0;padding:10px 14px;
+  border-radius:18px;background:var(--surface);backdrop-filter:blur(14px);
+  border:1px solid var(--border);box-shadow:var(--shadow);
+}
+.brand{display:flex;align-items:center;gap:10px}
+.brand b{font-size:17px;letter-spacing:-.01em;white-space:nowrap}
+.brand small{display:block;color:var(--muted);font-size:12px;line-height:1.1;white-space:nowrap}
+.orb{
+  width:34px;height:34px;border-radius:50%;flex:none;position:relative;
+  background:conic-gradient(from 180deg,var(--a1),var(--a2),#34d1c0,var(--a1));
+  box-shadow:0 0 18px rgba(139,92,246,.45);animation:spin 8s linear infinite;
+}
+.orb::after{content:"";position:absolute;inset:5px;border-radius:50%;background:var(--bg)}
+.orb.sm{width:28px;height:28px;box-shadow:none;animation-duration:12s}
+.orb.sm::after{inset:4px}
+@keyframes spin{to{transform:rotate(360deg)}}
+/* character avatars */
+.ava{
+  width:34px;height:34px;border-radius:50%;flex:none;object-fit:cover;
+  background:var(--surface);border:1px solid var(--border);
+  box-shadow:0 2px 10px rgba(60,40,20,.16);
+}
+.ava.sm{width:28px;height:28px;box-shadow:none}
+.ava.big{width:76px;height:76px;display:block;margin:0 auto 16px;box-shadow:0 8px 26px rgba(60,40,20,.2)}
+.pick{display:flex;flex-wrap:wrap;gap:9px;margin:6px 0 2px}
+.pick button{
+  width:56px;height:56px;padding:0;border-radius:50%;overflow:hidden;flex:none;
+  border:2px solid transparent;background:transparent;box-shadow:none;
+}
+.pick button:hover{background:transparent;transform:translateY(-2px)}
+.pick button.on{border-color:var(--a2);box-shadow:0 0 0 3px rgba(139,92,246,.18)}
+.pick img{width:100%;height:100%;display:block;border-radius:50%}
+#empty .pick{
+  display:grid;grid-template-columns:repeat(5,1fr);gap:8px;
+  width:100%;max-width:320px;margin:20px auto 0;
+}
+#empty .pick button{width:50px;height:50px}
+#empty .picklabel{margin-top:18px;font-size:13px;color:var(--muted)}
+header .btns{display:flex;gap:6px}
+button{
+  font:inherit;cursor:pointer;border:1px solid var(--border);background:transparent;color:var(--text);
+  border-radius:12px;padding:7px 12px;transition:transform .15s,background .15s;
+  white-space:nowrap;
+}
+button:hover{background:var(--border)}
+button:active{transform:scale(.96)}
+button:disabled{opacity:.5;cursor:default}
+#chat{
+  flex:1;overflow-y:auto;padding:18px 16px;display:flex;flex-direction:column;gap:14px;
+  scroll-behavior:smooth;
+}
+.row{display:flex;gap:10px;align-items:flex-start;animation:pop .3s ease both;max-width:100%}
+.row.user{justify-content:flex-end}
+@keyframes pop{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.msg{max-width:84%;padding:10px 15px;border-radius:18px;white-space:pre-wrap;overflow-wrap:anywhere}
+.row.user .msg{
+  background:var(--user);color:var(--on);border-bottom-right-radius:6px;
+  box-shadow:0 6px 18px rgba(201,72,127,.25);
+}
+.row.bot .msg{
+  background:var(--surface);backdrop-filter:blur(10px);border:1px solid var(--border);
+  border-top-left-radius:6px;box-shadow:var(--shadow);
+}
+.msg.err{color:#d6382e}
+.msg .pic{display:block;max-width:100%;height:auto;border-radius:14px;margin:2px 0}
+.row.bot .msg:has(.pic){padding:6px;background:var(--surface)}
+#empty .tip{margin-top:14px;font-size:13px;color:var(--muted)}
+#empty .tip code{background:var(--border);border-radius:6px;padding:1px 6px}
+.dots{display:inline-flex;gap:5px;padding:4px 0}
+.dots i{width:7px;height:7px;border-radius:50%;background:var(--muted);animation:b 1.2s infinite}
+.dots i:nth-child(2){animation-delay:.15s}
+.dots i:nth-child(3){animation-delay:.3s}
+@keyframes b{0%,60%,100%{transform:translateY(0);opacity:.4}30%{transform:translateY(-5px);opacity:1}}
+#empty{margin:auto;text-align:center;width:100%;animation:pop .5s ease both}
+#empty .orb{width:64px;height:64px;margin:0 auto 18px}
+#empty .orb::after{inset:9px}
+#empty h2{
+  font-size:clamp(26px,6vw,36px);line-height:1.15;margin:0 0 6px;letter-spacing:-.02em;
+  background:linear-gradient(90deg,var(--a1),var(--a2));
+  -webkit-background-clip:text;background-clip:text;color:transparent;
+}
+#empty p{margin:0;color:var(--muted)}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:24px;text-align:left}
+.card{
+  padding:14px;border-radius:16px;background:var(--surface);border:1px solid var(--border);
+  box-shadow:var(--shadow);display:flex;flex-direction:column;gap:4px;
+}
+.card:hover{transform:translateY(-3px)}
+.card span{font-size:22px}
+.card b{font-size:14px}
+.card small{color:var(--muted);font-size:12.5px;line-height:1.3}
+form{
+  display:flex;align-items:flex-end;gap:8px;margin:0 14px 14px;padding:8px 8px 8px 16px;
+  border-radius:24px;background:var(--surface);backdrop-filter:blur(14px);
+  border:1px solid var(--border);box-shadow:var(--shadow);
+}
+form textarea{
+  flex:1;resize:none;border:0;outline:0;background:transparent;font:inherit;color:var(--text);
+  max-height:140px;padding:8px 0;
+}
+#send{
+  width:42px;height:42px;padding:0;border-radius:50%;border:0;flex:none;color:#fff;font-size:18px;
+  background:linear-gradient(135deg,var(--a1),var(--a2));
+}
+#panel{
+  display:none;margin:10px 14px 0;padding:14px;border-radius:18px;background:var(--surface);
+  backdrop-filter:blur(14px);border:1px solid var(--border);animation:pop .25s ease both;
+}
+#panel label{display:block;font-size:13px;color:var(--muted);margin-bottom:6px}
+#panel textarea{
+  width:100%;min-height:100px;font:inherit;color:var(--text);background:transparent;
+  border:1px solid var(--border);border-radius:12px;padding:10px;
+}
+#panel .acts{display:flex;gap:8px;margin-top:10px}
+#panel .acts .go{background:linear-gradient(135deg,var(--a1),var(--a2));color:#fff;border:0;font-weight:600}
+@media (max-width:430px){
+  header{margin:10px 10px 0;padding:8px 10px;gap:8px}
+  .brand{gap:8px;min-width:0}
+  .brand b{font-size:15px}
+  .brand small{display:none}
+  .orb{width:30px;height:30px}
+  .orb::after{inset:4px}
+  button{padding:6px 9px;font-size:14px;border-radius:10px}
+  form{margin:0 10px 10px}
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="brand"><img class="ava" data-ava src="/chars/orb.svg" alt=""><div><b>My Assistant</b><small>Ready to help</small></div></div>
+    <div class="btns"><button id="btnSettings">Settings</button><button id="btnNew">New chat</button></div>
+  </header>
+
+  <section id="panel">
+    <label>Your character</label>
+    <div class="pick" id="pickPanel" role="radiogroup" aria-label="Choose a character"></div>
+    <label for="instr" style="margin-top:12px">Tell your assistant who you are and how it should work</label>
+    <textarea id="instr"></textarea>
+    <div class="acts"><button class="go" id="btnSave">Save</button><button id="btnClose">Close</button><button id="btnLogout">Log out</button></div>
+  </section>
+
+  <main id="chat" aria-live="polite"></main>
+
+  <form id="f">
+    <textarea id="input" rows="1" placeholder="Ask me anything…  /image a red fox"></textarea>
+    <button id="send" type="submit" aria-label="Send">➤</button>
+  </form>
+</div>
+<script>
+const CARDS = [
+  ["🗓️","Plan my day","Turn my tasks into a schedule"],
+  ["📧","Draft an email","Polite, clear and ready to send"],
+  ["💡","Brainstorm","Fresh ideas on any topic"],
+  ["🧩","Explain simply","Make a hard topic easy"]
+];
+const $ = id => document.getElementById(id);
+let history = [], busy = false;
+
+/* Characters the user can pick; files live in /chars. */
+const CHARS = [
+  ["orb","Glow orb"],
+  ["naruto","Naruto"],
+  ["sasuke","Sasuke"],
+  ["itachi","Itachi"],
+  ["gaara","Gaara"]
+];
+let avatar = null;
+function avaEl(cls){
+  const i = document.createElement("img");
+  i.className = "ava" + (cls ? " " + cls : "");
+  i.dataset.ava = ""; i.alt = ""; i.loading = "lazy";
+  i.src = "/chars/" + (avatar || "orb") + ".svg";
+  return i;
+}
+function applyAvatar(){
+  document.querySelectorAll("img[data-ava]").forEach(i => {
+    i.src = "/chars/" + (avatar || "orb") + ".svg";
+  });
+}
+function fillPick(host){
+  host.textContent = "";
+  CHARS.forEach(([id, label]) => {
+    const on = (avatar || "orb") === id;
+    const b = el("button");
+    b.type = "button"; b.title = label;
+    b.setAttribute("aria-label", label);
+    b.setAttribute("role", "radio");
+    b.setAttribute("aria-checked", String(on));
+    b.className = on ? "on" : "";
+    const img = document.createElement("img");
+    img.src = "/chars/" + id + ".svg"; img.alt = ""; img.loading = "lazy";
+    b.appendChild(img);
+    b.onclick = () => choose(id);
+    host.appendChild(b);
+  });
+}
+async function choose(id){
+  const prev = avatar;
+  avatar = id;
+  applyAvatar();
+  document.querySelectorAll(".pick").forEach(fillPick);
+  try { await api("/api/me", "PATCH", { avatar: id }); if(!history.length) render(); }
+  catch(e){ avatar = prev; applyAvatar(); document.querySelectorAll(".pick").forEach(fillPick); }
+}
+
+function greeting(){
+  const h = new Date().getHours();
+  return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
+}
+function el(t, c, x){
+  const e = document.createElement(t);
+  if(c) e.className = c;
+  if(x) e.textContent = x;
+  return e;
+}
+async function api(path, method, body){
+  const r = await fetch(path, {
+    method: method || "GET",
+    headers: {"Content-Type":"application/json"},
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const data = await r.json().catch(() => ({}));
+  if(r.status === 401) location.replace("/login");
+  if(!r.ok) throw new Error(data.error || "Request failed");
+  return data;
+}
+function render(){
+  const chat = $("chat"); chat.textContent = "";
+  if(!history.length){
+    const e = el("div"); e.id = "empty";
+    e.append(
+      avaEl("big"),
+      el("h2","",greeting() + "."),
+      el("p","","What can I help you with today?"),
+      el("p","tip","Tip: type /image then a description to generate a picture.")
+    );
+    if(!avatar){
+      const pick = el("div","pick");
+      e.append(el("p","picklabel","Pick your character"), pick);
+      fillPick(pick);
+    }
+    const g = el("div","cards");
+    CARDS.forEach(([i,t,s]) => {
+      const b = el("button","card"); b.type = "button";
+      b.append(el("span","",i), el("b","",t), el("small","",s));
+      b.onclick = () => ask(t + (t==="Brainstorm" ? " ideas with me" : "."));
+      g.appendChild(b);
+    });
+    e.appendChild(g); chat.appendChild(e); return;
+  }
+  history.forEach(m => addMsg(m.role === "user" ? "user" : "bot", m.content));
+  chat.scrollTop = chat.scrollHeight;
+}
+function addMsg(cls, text, typing){
+  const isBot = cls.indexOf("bot") === 0;
+  const row = el("div","row " + (isBot ? "bot" : "user"));
+  if(isBot) row.appendChild(avaEl("sm"));
+  const m = el("div","msg" + (cls.indexOf("err") > -1 ? " err" : ""));
+  if(typing){
+    const d = el("span","dots");
+    d.append(el("i"),el("i"),el("i"));
+    m.appendChild(d);
+  } else {
+    const pic = text.match(/^!\[([^\]]*)\]\((\S+)\)\s*$/);
+    if(pic){
+      const img = document.createElement("img");
+      img.className = "pic"; img.src = pic[2]; img.alt = pic[1]; img.loading = "lazy";
+      m.appendChild(img);
+    } else m.textContent = text;
+  }
+  row.appendChild(m);
+  $("chat").appendChild(row);
+  $("chat").scrollTop = $("chat").scrollHeight;
+  return m;
+}
+async function ask(text){
+  text = (text || "").trim(); if(!text || busy) return;
+  const pic = text.match(/^\/image\s+(.+)$/i);
+  if(pic) return askImage(pic[1].trim());
+  busy = true; $("send").disabled = true;
+  history.push({role:"user", content:text});
+  render();
+  const out = addMsg("bot", "", true);
+  try{
+    const r = await api("/api/chat", "POST", {message:text});
+    history.push({role:"assistant", content:r.reply});
+    out.textContent = r.reply;
+  }catch(e){
+    history.pop();
+    out.classList.add("err"); out.textContent = e.message;
+  }
+  busy = false; $("send").disabled = false;
+}
+async function askImage(prompt){
+  busy = true; $("send").disabled = true;
+  history.push({role:"user", content:"/image " + prompt});
+  render();
+  const out = addMsg("bot", "", true);
+  try{
+    const r = await api("/api/image", "POST", {prompt});
+    const alt = prompt.replace(/[[\]]/g, " ").replace(/\s+/g, " ").trim();
+    history.push({role:"assistant", content:"![" + alt + "](" + r.url + ")"});
+    out.textContent = "";
+    const img = document.createElement("img");
+    img.className = "pic"; img.src = r.url; img.alt = alt; img.loading = "eager";
+    out.appendChild(img);
+  }catch(e){
+    history.pop();
+    out.classList.add("err"); out.textContent = e.message;
+  }
+  busy = false; $("send").disabled = false;
+  $("chat").scrollTop = $("chat").scrollHeight;
+}
+$("f").addEventListener("submit", e => {
+  e.preventDefault();
+  const v = $("input").value;
+  $("input").value = ""; $("input").style.height = "auto";
+  ask(v);
+});
+$("input").addEventListener("keydown", e => {
+  if(e.key === "Enter" && !e.shiftKey){ e.preventDefault(); $("f").requestSubmit(); }
+});
+$("input").addEventListener("input", e => {
+  e.target.style.height = "auto";
+  e.target.style.height = e.target.scrollHeight + "px";
+});
+$("btnNew").onclick = async () => {
+  if(busy) return;
+  await api("/api/reset","POST");
+  history = []; render();
+};
+$("btnSettings").onclick = () => {
+  $("panel").style.display = $("panel").style.display === "block" ? "none" : "block";
+};
+$("btnClose").onclick = () => { $("panel").style.display = "none"; };
+$("btnLogout").onclick = async () => {
+  try { await fetch("/api/logout", { method: "POST" }); } catch (e) {}
+  location.replace("/login");
+};
+$("btnSave").onclick = async () => {
+  try{
+    const r = await api("/api/settings","PUT",{instructions:$("instr").value});
+    $("instr").value = r.instructions;
+  }catch(e){}
+  $("panel").style.display = "none";
+};
+(async () => {
+  try{
+    const d = await api("/api/history");
+    history = d.messages;
+    $("instr").value = d.instructions;
+    const me = await api("/api/me");
+    avatar = me.avatar || null;
+    document.querySelector(".brand small").textContent = "@" + me.username;
+    applyAvatar();
+    fillPick($("pickPanel"));
+  }catch(e){}
+  render();
+})();
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  });
+}
+</script>
+</body>
+</html>

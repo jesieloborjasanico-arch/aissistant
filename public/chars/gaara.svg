@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100%" height="100%" role="img" aria-label="Gaara">
+  <defs>
+    <linearGradient id="gb" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f4e3db"/>
+      <stop offset="1" stop-color="#dfb3ab"/>
+    </linearGradient>
+    <linearGradient id="gh" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#d75d61"/>
+      <stop offset="1" stop-color="#9d2c39"/>
+    </linearGradient>
+    <clipPath id="gc"><rect width="100" height="100" rx="26"/></clipPath>
+  </defs>
+  <g clip-path="url(#gc)">
+    <rect width="100" height="100" fill="url(#gb)"/>
+
+    <!-- hair -->
+    <path fill="url(#gh)" d="M17.0 37.8 L28.9 36.8 L21.5 27.5 L33.0 30.5 L29.1 19.2 L39.0 25.8 L38.9 13.9 L46.2 23.3 L50.0 12.0 L53.8 23.3 L61.1 13.9 L61.0 25.8 L70.9 19.2 L67.0 30.5 L78.5 27.5 L71.1 36.8 L83.0 37.8 Z"/>
+
+    <!-- body -->
+    <path d="M24 100 C24 80 36 68 50 68 C64 68 76 80 76 100 Z" fill="#23242f"/>
+    <path d="M43 64 h14 v7 h-14 Z" fill="#3f4453"/>
+    <path d="M38 68 L50 84 L62 68 L62 75 L50 91 L38 75 Z" fill="#181920"/>
+    <path d="M49 84 h2 v16 h-2 Z" fill="#8e2f34"/>
+    <g fill="#b23a3a">
+      <path d="M0 3 c-.8-3.4 2.6-6 5.4-4.2 .9-3.4 6-3.4 7 0 3.4-.9 4.4 3.4 1.7 5.1 -2.6 1.6-11 1.6-14.1-.9 Z" transform="translate(30 86) scale(1.05)"/>
+      <path d="M0 3 c-.8-3.4 2.6-6 5.4-4.2 .9-3.4 6-3.4 7 0 3.4-.9 4.4 3.4 1.7 5.1 -2.6 1.6-11 1.6-14.1-.9 Z" transform="translate(57 94) scale(.85)"/>
+    </g>
+
+    <!-- head -->
+    <circle cx="50" cy="46" r="23" fill="#fce6cf"/>
+
+    <!-- short spiky fringe -->
+    <path d="M27 30 L74 30 L74 45 L67 36 L61 46 L56 35 L50 47 L44 35 L38 46 L32 36 L27 45 Z" fill="url(#gh)"/>
+
+    <!-- dark rims -->
+    <ellipse cx="41" cy="55" rx="5.6" ry="5.8" fill="#56383f" opacity=".85"/>
+    <ellipse cx="59" cy="55" rx="5.6" ry="5.8" fill="#56383f" opacity=".85"/>
+    <ellipse cx="41" cy="55" rx="3" ry="3.7" fill="#22232c"/>
+    <ellipse cx="59" cy="55" rx="3" ry="3.7" fill="#22232c"/>
+    <circle cx="42" cy="53.6" r=".95" fill="#fff" opacity=".8"/>
+    <circle cx="60" cy="53.6" r=".95" fill="#fff" opacity=".8"/>
+    <path d="M47.4 63 q2.6 1.6 5.2 0" fill="none" stroke="#a2643f" stroke-width="1.4" stroke-linecap="round"/>
+  </g>
+</svg>

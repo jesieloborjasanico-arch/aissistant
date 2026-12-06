@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100%" height="100%" role="img" aria-label="Naruto">
+  <defs>
+    <linearGradient id="nb" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffeed3"/>
+      <stop offset="1" stop-color="#ffbc84"/>
+    </linearGradient>
+    <linearGradient id="nh" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffe46c"/>
+      <stop offset="1" stop-color="#eeb01a"/>
+    </linearGradient>
+    <clipPath id="nc"><rect width="100" height="100" rx="26"/></clipPath>
+  </defs>
+  <g clip-path="url(#nc)">
+    <rect width="100" height="100" fill="url(#nb)"/>
+
+    <!-- hair -->
+    <path fill="url(#nh)" d="M13.4 40.9 L27.2 38.5 L17.5 28.3 L31.3 31.0 L25.7 18.1 L37.7 25.4 L37.0 11.3 L45.7 22.4 L50.0 9.0 L54.3 22.4 L63.0 11.3 L62.3 25.4 L74.3 18.1 L68.7 31.0 L82.5 28.3 L72.8 38.5 L86.6 40.9 Z"/>
+
+    <!-- body -->
+    <path d="M25 100 C25 81 37 69 50 69 C63 69 75 81 75 100 Z" fill="#33384a"/>
+    <path d="M42 100 C42 84 45 73 50 73 C55 73 58 84 58 100 Z" fill="#e2712b"/>
+    <path d="M48.6 74 h2.8 v26 h-2.8 Z" fill="#f7ead9"/>
+    <path d="M38 71 C42 79 46 82 50 82 C54 82 58 79 62 71 L62 69 L38 69 Z" fill="#2a2e3d"/>
+
+    <!-- head -->
+    <circle cx="50" cy="46" r="23" fill="#f9ddc2"/>
+    <path d="M26 50 A24 24 0 0 1 74 50 Z" fill="url(#nh)"/>
+
+    <!-- headband -->
+    <rect x="25" y="37" width="50" height="9.5" fill="#3b4152"/>
+    <rect x="38" y="35.6" width="24" height="12.4" rx="2.4" fill="#ccd6e2"/>
+    <rect x="38" y="35.6" width="24" height="12.4" rx="2.4" fill="none" stroke="#95a3b5" stroke-width="1"/>
+    <path d="M53 37.8 a4.4 4.4 0 1 0 1.5 6.1 M51.5 42.2 a2.1 2.1 0 1 0 1.3 -2.5" fill="none" stroke="#77869a" stroke-width="1.5" stroke-linecap="round"/>
+    <circle cx="42.5" cy="39" r=".75" fill="#77869a"/>
+    <circle cx="57.5" cy="39" r=".75" fill="#77869a"/>
+
+    <!-- face -->
+    <ellipse cx="41" cy="56" rx="3.1" ry="4" fill="#23252f"/>
+    <ellipse cx="59" cy="56" rx="3.1" ry="4" fill="#23252f"/>
+    <circle cx="42.2" cy="54.4" r="1.1" fill="#fff"/>
+    <circle cx="60.2" cy="54.4" r="1.1" fill="#fff"/>
+    <path d="M36 50 L45 51.4" stroke="#cd8f4d" stroke-width="1.2" stroke-linecap="round"/>
+    <path d="M64 50 L55 51.4" stroke="#cd8f4d" stroke-width="1.2" stroke-linecap="round"/>
+    <path d="M45.6 63.6 q4.4 3.4 8.8 0" fill="none" stroke="#a4633c" stroke-width="1.6" stroke-linecap="round"/>
+    <g stroke="#cd8f4d" stroke-width="1" stroke-linecap="round" opacity=".8">
+      <path d="M33 58.5 h5.5"/><path d="M32.5 62 h5.5"/>
+      <path d="M61.5 58.5 h5.5"/><path d="M62 62 h5.5"/>
+    </g>
+  </g>
+</svg>

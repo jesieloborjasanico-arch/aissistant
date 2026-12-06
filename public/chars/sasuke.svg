@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100%" height="100%" role="img" aria-label="Sasuke">
+  <defs>
+    <linearGradient id="sb" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#e6e3f3"/>
+      <stop offset="1" stop-color="#bfb7dd"/>
+    </linearGradient>
+    <linearGradient id="sh" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3b4260"/>
+      <stop offset="1" stop-color="#171b28"/>
+    </linearGradient>
+    <clipPath id="sc"><rect width="100" height="100" rx="26"/></clipPath>
+  </defs>
+  <g clip-path="url(#sc)">
+    <rect width="100" height="100" fill="url(#sb)"/>
+
+    <!-- hair -->
+    <path fill="url(#sh)" d="M10.0 44.6 L26.5 41.1 L12.8 31.3 L29.5 33.5 L19.9 19.7 L34.9 27.4 L30.4 11.1 L42.0 23.4 L43.2 6.6 L50.0 22.0 L56.8 6.6 L58.0 23.4 L69.6 11.1 L65.1 27.4 L80.1 19.7 L70.5 33.5 L87.2 31.3 L73.5 41.1 L90.0 44.6 Z"/>
+
+    <!-- body: high collar cloak -->
+    <path d="M24 100 C24 80 36 67 50 67 C64 67 76 80 76 100 Z" fill="#23242f"/>
+    <path d="M41 64 h18 v9 h-18 Z" fill="#4b4f60"/>
+    <path d="M44 61 h12 v6 h-12 Z" fill="#2b2e3b"/>
+    <path d="M30 68 L50 88 L70 68 L70 75 L50 96 L30 75 Z" fill="#1a1b25"/>
+    <g fill="#b23a3a">
+      <path d="M0 3 c-.8-3.4 2.6-6 5.4-4.2 .9-3.4 6-3.4 7 0 3.4-.9 4.4 3.4 1.7 5.1 -2.6 1.6-11 1.6-14.1-.9 Z" transform="translate(32 84) scale(1)"/>
+      <path d="M0 3 c-.8-3.4 2.6-6 5.4-4.2 .9-3.4 6-3.4 7 0 3.4-.9 4.4 3.4 1.7 5.1 -2.6 1.6-11 1.6-14.1-.9 Z" transform="translate(57 92) scale(.85)"/>
+    </g>
+
+    <!-- head -->
+    <circle cx="50" cy="46" r="23" fill="#f8ddc6"/>
+
+    <!-- fringe -->
+    <path d="M27 45 C27 30 36 24 50 24 C64 24 73 30 73 45 L68 36 L64 46 L58 33 L54 47 L49 32 L44 47 L38 35 L33 46 Z" fill="url(#sh)"/>
+
+    <!-- face -->
+    <ellipse cx="41" cy="56" rx="3.3" ry="4.2" fill="#1c1e28"/>
+    <ellipse cx="59" cy="56" rx="3.3" ry="4.2" fill="#1c1e28"/>
+    <circle cx="42.2" cy="54.4" r="1.1" fill="#fff" opacity=".9"/>
+    <circle cx="60.2" cy="54.4" r="1.1" fill="#fff" opacity=".9"/>
+    <path d="M35.5 49.6 L44.5 51" stroke="#33405e" stroke-width="1.3" stroke-linecap="round"/>
+    <path d="M64.5 49.6 L55.5 51" stroke="#33405e" stroke-width="1.3" stroke-linecap="round"/>
+    <path d="M46.4 64 h7.2" stroke="#a2643f" stroke-width="1.5" stroke-linecap="round"/>
+  </g>
+</svg>

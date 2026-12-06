@@ -1,0 +1,85 @@
+# My Assistant
+
+Personal AI assistant with multi-user accounts, saved chats, image generation and
+pickable characters. Runs locally with Node + SQLite, talks to OpenRouter (or
+Anthropic), and installs on phones as a PWA.
+
+## Features
+
+- **Accounts** — each person signs up with their own username + password (scrypt hashed).
+  Chats, instructions and character choice are private per account.
+- **Chat** — saved history per user, custom system instructions.
+- **Image generation** — type `/image a red fox at sunset` in chat.
+  Uses an OpenRouter image model when configured, otherwise a free keyless generator.
+- **Characters** — Naruto, Sasuke, Itachi, Gaara or the glow orb. Changes the avatar
+  and the reply tone.
+- **Multiple API keys with failover** — keys are tried in order; a key that is
+  invalid, out of credit or rate limited is rested for 5 minutes.
+- **PWA** — installable on Android/iPhone, offline shell, service worker cache.
+- **Phone access** — Cloudflare quick tunnel with a watchdog that keeps it alive.
+
+## Setup
+
+```bash
+npm install
+cp .env.example .env    # then fill in your key(s)
+npm start               # http://localhost:3000
+```
+
+First visit opens **Create account**. If `SIGNUP_CODE` is set, new accounts need
+that invite code. If `SIGNUP_OPEN=0`, sign-up closes after the first account.
+
+### Environment
+
+| Variable | Purpose |
+|---|---|
+| `OPENROUTER_API_KEYS` | One or more OpenRouter keys, comma separated, tried in order |
+| `OPENROUTER_API_KEY` | Single-key fallback for the variable above |
+| `ANTHROPIC_API_KEY` | Optional; used instead of OpenRouter when set |
+| `MODEL` | Model id, defaults to `openrouter/free` |
+| `IMAGE_MODEL` | Optional paid image model, e.g. `google/gemini-2.5-flash-image` |
+| `SIGNUP_CODE` | Invite code required to create an account |
+| `SIGNUP_OPEN` | `0` closes sign-up once an account exists |
+| `PORT` | Defaults to `3000` |
+
+### Phone / shared link
+
+```bash
+node tunnel.js        # keeps a public https link alive, writes tunnel-url.txt
+```
+
+`tunnel.js` restarts cloudflared if it drops and publishes the current URL to
+`tunnel-url.txt` and to `My Assistant link.txt` on the Desktop. Expect the free
+tunnel hostname to change when it restarts — install the PWA from a stable
+tunnel or deployment if the phone icon must survive.
+
+## Project layout
+
+```
+server.js            Express API: auth, chat, images, per-user data
+tunnel.js            Cloudflare quick-tunnel watchdog
+launch.vbs           Windows launcher (server + app window + tunnel)
+start-tunnel.vbs     Starts tunnel.js hidden
+public/index.html    Chat UI
+public/login.html    Sign in / create account
+public/chars/*.svg   Character avatars
+public/sw.js         Service worker
+```
+
+## API
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/auth/config` | Sign-up state and whether an invite code is needed |
+| `POST` | `/api/signup` | Create account |
+| `POST` | `/api/login` | Sign in (sets `oc_user` cookie) |
+| `POST` | `/api/logout` | Sign out |
+| `GET` | `/api/me` | Current user, avatar, choosable characters |
+| `PATCH` | `/api/me` | Change avatar |
+| `GET` | `/api/history` | Messages + instructions |
+| `POST` | `/api/chat` | Send a message |
+| `POST` | `/api/image` | Generate an image |
+| `PUT` | `/api/settings` | Save instructions |
+| `POST` | `/api/reset` | Clear chat |
+
+`.env`, the SQLite database, generated images and tunnel state are git-ignored.
