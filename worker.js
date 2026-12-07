@@ -29,11 +29,47 @@ const OWNER_FACT =
   "If asked who built, made, created or owns this assistant or system, answer: " +
   "\"The owner and builder of this system is Jake Sanico.\"";
 
+// Language handling. "auto" (default) answers in the language of the user's
+// latest message. Set ASSISTANT_LANGUAGE to force one language.
+const AUTO_LANGUAGE_RULE =
+  "Language rule (highest priority): always reply in the language of the user's most recent " +
+  "message, whatever it is — English, Filipino/Tagalog, Cebuano, Spanish, Chinese, Japanese, " +
+  "Korean, Arabic, Hindi, Russian, French, German, Portuguese, Indonesian, Vietnamese, Thai, " +
+  "or any other language or script. Detect it from the message itself, follow the user if they " +
+  "switch languages mid-conversation, and never translate into English unless the user asks. " +
+  "Keep code, names, commands and technical terms unchanged. This rule overrides any earlier " +
+  "instruction to use one fixed language, unless the user explicitly asks for a translation.";
+const languageRule = (env) => {
+  const lang = String(env.ASSISTANT_LANGUAGE || "auto").trim();
+  if (!lang || /^auto$/i.test(lang)) return AUTO_LANGUAGE_RULE;
+  return `Language rule (highest priority): always reply in ${lang}, unless the user explicitly asks for another language or a translation.`;
+};
+
 const COOKIE = "oc_user";
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-const KEY_COOLDOWN_MS = 5 * 60 * 1000;
+const KEY_COOLDOWN_MS = 5 * 60 * 1000; // invalid / unpaid key
+const RATE_COOLDOWN_MS = 15 * 1000; // temporary rate limit
+const AI_TIMEOUT_MS = 60000;
 const keyState = new Map(); // api key -> rested until (per isolate, best effort)
 const attempts = new Map(); // ip -> { count, until }
+
+// ---------- AI providers ----------
+// Values live in `env` (wrangler vars/secrets). These helpers build the model
+// list per request so a missing/renamed free model cannot silence the app.
+const OPENROUTER_BASE = (env) =>
+  String(env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1").replace(/\/+$/, "");
+const openRouterModels = (env) => [
+  ...new Set([
+    String(env.MODEL || "openrouter/free"),
+    "google/gemma-4-31b-it:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+  ]),
+];
+const anthropicModel = (env) =>
+  /^claude/i.test(env.MODEL || "") ? env.MODEL : String(env.ANTHROPIC_MODEL || "claude-sonnet-4-5");
+const POLLINATIONS_URL = "https://text.pollinations.ai/openai";
+const POLLINATIONS_MODEL = "openai";
+let lastChatError = null;
 
 const PUBLIC_FILES = new Set([
   "/sw.js",
@@ -72,22 +108,68 @@ const parseKeys = (raw) =>
     .split(/[\s,;]+/)
     .map((k) => k.trim())
     .filter(Boolean);
+const randomHex = (bytes = 32) =>
+  [...crypto.getRandomValues(new Uint8Array(bytes))]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+
+// ---------- secrets that survive redeploys ----------
+// SESSION_SECRET is normally a wrangler secret. If the owner forgot to set it,
+// the old build put every signed-in visitor in a redirect loop (/ -> /login ->
+// / -> ...). Instead, generate one once and keep it in D1's meta table.
+let metaReady = false;
+const ephemeral = {};
+async function ensureMeta(env) {
+  if (metaReady) return true;
+  try {
+    await env.DB.prepare(
+      "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+    ).run();
+    metaReady = true;
+    return true;
+  } catch (e) {
+    console.error("meta table unavailable:", e.message || e);
+    return false;
+  }
+}
+async function secretValue(env, key, fromEnv) {
+  const fixed = String(fromEnv || "").trim();
+  if (fixed) return fixed;
+  if (ephemeral[key]) return ephemeral[key];
+  if (await ensureMeta(env)) {
+    try {
+      const fresh = randomHex(32);
+      await env.DB.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)")
+        .bind(key, fresh)
+        .run();
+      const row = await env.DB.prepare("SELECT value FROM meta WHERE key=?").bind(key).first();
+      if (row?.value) return (ephemeral[key] = row.value);
+    } catch (e) {
+      console.error(`secret ${key} unavailable:`, e.message || e);
+    }
+  }
+  // Last resort: per-isolate random. The app still answers; a redeploy simply
+  // asks users to sign in again.
+  return (ephemeral[key] = randomHex(32));
+}
+const sessionSecret = (env) => secretValue(env, "session_secret", env.SESSION_SECRET);
+const pepperOf = (env) =>
+  secretValue(env, "password_pepper", env.PASSWORD_PEPPER || env.SESSION_SECRET);
 
 // ---------- passwords ----------
 // HMAC-SHA256 with a per-user salt and a server-side pepper. PBKDF2 with enough
 // rounds exceeds the Workers free-plan CPU limit, which would make every login
 // fail with error 1102. The pepper lives in env, so a stolen database alone
 // cannot be brute-forced offline.
-const pepperOf = (env) => String(env.PASSWORD_PEPPER || env.SESSION_SECRET || "");
 async function hashPassword(env, pw) {
   const salt = b64u(crypto.getRandomValues(new Uint8Array(16)));
-  const mac = await hmac(pepperOf(env), `${salt}:${pw}`);
+  const mac = await hmac(await pepperOf(env), `${salt}:${pw}`);
   return `hmac-sha256$${salt}$${mac}`;
 }
 async function checkPassword(env, pw, stored) {
   const [scheme, salt, mac] = String(stored || "").split("$");
   if (scheme !== "hmac-sha256" || !salt || !mac) return false;
-  const want = await hmac(pepperOf(env), `${salt}:${pw}`);
+  const want = await hmac(await pepperOf(env), `${salt}:${pw}`);
   if (mac.length !== want.length) return false;
   let diff = 0;
   for (let i = 0; i < mac.length; i++) diff |= mac.charCodeAt(i) ^ want.charCodeAt(i);
@@ -106,16 +188,17 @@ async function makeToken(env, user) {
   const exp = Date.now() + SESSION_TTL_MS;
   const ver = await versionOf(user.pass_hash);
   const data = `${user.id}.${exp}.${ver}`;
-  return `${data}.${await hmac(env.SESSION_SECRET, data)}`;
+  return `${data}.${await hmac(await sessionSecret(env), data)}`;
 }
 async function userFromRequest(req, env) {
   const token = cookieValue(req, COOKIE);
-  if (!token || !env.SESSION_SECRET) return null;
+  if (!token) return null;
   const parts = token.split(".");
   if (parts.length !== 4) return null;
   const [uid, exp, ver, sig] = parts;
   if (Number(exp) < Date.now()) return null;
-  const want = await hmac(env.SESSION_SECRET, `${uid}.${exp}.${ver}`);
+  const secret = await sessionSecret(env);
+  const want = await hmac(secret, `${uid}.${exp}.${ver}`);
   if (sig.length !== want.length) return null;
   let diff = 0;
   for (let i = 0; i < sig.length; i++) diff |= sig.charCodeAt(i) ^ want.charCodeAt(i);
@@ -139,9 +222,106 @@ const getInstr = async (env, userId) =>
 const getAvatar = async (env, userId) =>
   (await env.DB.prepare("SELECT avatar FROM users WHERE id=?").bind(userId).first())?.avatar || null;
 const systemFor = async (env, userId) =>
-  [await getInstr(env, userId), PERSONAS[await getAvatar(env, userId)] || "", OWNER_FACT]
+  [
+    await getInstr(env, userId),
+    PERSONAS[await getAvatar(env, userId)] || "",
+    OWNER_FACT,
+    languageRule(env),
+  ]
     .filter(Boolean)
     .join("\n\n");
+
+// ---------- sessions / archive ----------
+const titleOf = (text) => {
+  const clean = String(text || "")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, "image")
+    .replace(/\s+/g, " ")
+    .trim();
+  return clean ? clean.slice(0, 60) : "New chat";
+};
+
+// Runs once per isolate: creates the archive tables on databases that predate
+// them and adopts existing messages so nobody loses their current chat.
+let schemaPromise = null;
+function ensureSchema(env) {
+  if (schemaPromise) return schemaPromise;
+  schemaPromise = (async () => {
+    await env.DB.prepare(
+      `CREATE TABLE IF NOT EXISTS conversations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        title TEXT NOT NULL DEFAULT 'New chat',
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        archived_at TEXT
+      )`
+    ).run();
+    await env.DB.prepare(
+      "CREATE INDEX IF NOT EXISTS idx_conversations_user ON conversations(user_id, archived_at, updated_at)"
+    ).run();
+    try {
+      await env.DB.prepare("ALTER TABLE messages ADD COLUMN conversation_id INTEGER").run();
+    } catch {} // already exists on upgraded databases
+    await env.DB.prepare(
+      "CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, id)"
+    ).run();
+
+    // Only one isolate performs the one-time backfill.
+    if (await ensureMeta(env)) {
+      const claim = await env.DB.prepare(
+        "INSERT OR IGNORE INTO meta (key, value) VALUES ('conversation_backfill', ?)"
+      )
+        .bind(new Date().toISOString())
+        .run();
+      if (claim.meta?.changes) {
+        const orphans = await env.DB.prepare(
+          "SELECT DISTINCT user_id FROM messages WHERE conversation_id IS NULL AND user_id IS NOT NULL"
+        ).all();
+        for (const row of orphans.results || []) {
+          const first = await env.DB.prepare(
+            "SELECT content FROM messages WHERE user_id=? AND conversation_id IS NULL AND role='user' ORDER BY id LIMIT 1"
+          )
+            .bind(row.user_id)
+            .first();
+          const info = await env.DB.prepare("INSERT INTO conversations (user_id, title) VALUES (?, ?)")
+            .bind(row.user_id, titleOf(first?.content))
+            .run();
+          await env.DB.prepare("UPDATE messages SET conversation_id=? WHERE user_id=? AND conversation_id IS NULL")
+            .bind(info.meta.last_row_id, row.user_id)
+            .run();
+        }
+      }
+    }
+  })().catch((e) => console.error("schema setup:", e.message || e));
+  return schemaPromise;
+}
+
+async function findActiveConversation(env, userId) {
+  return env.DB.prepare(
+    "SELECT id, title FROM conversations WHERE user_id=? AND archived_at IS NULL ORDER BY id DESC LIMIT 1"
+  )
+    .bind(userId)
+    .first();
+}
+async function activeConversation(env, userId) {
+  const row = await findActiveConversation(env, userId);
+  if (row) return row;
+  const info = await env.DB.prepare("INSERT INTO conversations (user_id) VALUES (?)").bind(userId).run();
+  return { id: info.meta.last_row_id, title: "New chat" };
+}
+async function startNewSession(env, userId) {
+  const current = await activeConversation(env, userId);
+  const count =
+    (await env.DB.prepare("SELECT count(*) c FROM messages WHERE conversation_id=?").bind(current.id).first())?.c || 0;
+  if (count === 0) return { archived: null, conversation: current.id };
+  await env.DB.prepare(
+    "UPDATE conversations SET archived_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP WHERE id=?"
+  )
+    .bind(current.id)
+    .run();
+  const info = await env.DB.prepare("INSERT INTO conversations (user_id) VALUES (?)").bind(userId).run();
+  return { archived: current.id, conversation: info.meta.last_row_id };
+}
 
 async function ensureAdmin(env) {
   const username = String(env.ADMIN_USER || "").trim();
@@ -170,67 +350,162 @@ const bumpAttempts = (ip) => {
   attempts.set(ip, a);
 };
 
-// ---------- OpenRouter ----------
-async function complete(env, system, history) {
-  let keys = parseKeys(env.OPENROUTER_API_KEYS || env.OPENROUTER_API_KEY);
-  if (env.ANTHROPIC_API_KEY) {
-    const r = await fetch("https://api.anthropic.com/v1/messages", {
+// ---------- AI providers ----------
+const textOf = (msg) => {
+  if (typeof msg === "string") return msg.trim();
+  if (Array.isArray(msg)) {
+    return msg.map((p) => (typeof p === "string" ? p : p?.text || "")).join("").trim();
+  }
+  return "";
+};
+
+async function callOpenRouter(env, key, model, system, history) {
+  let r;
+  try {
+    r = await fetch(`${OPENROUTER_BASE(env)}/chat/completions`, {
       method: "POST",
       headers: {
+        authorization: `Bearer ${key}`,
         "content-type": "application/json",
-        "x-api-key": env.ANTHROPIC_API_KEY,
-        "anthropic-version": "2023-06-01",
+        "x-title": "My Assistant",
       },
       body: JSON.stringify({
-        model: env.MODEL || "claude-sonnet-4-5",
-        max_tokens: 1024,
-        system,
-        messages: history.map((m) => ({ role: m.role === "assistant" ? "assistant" : "user", content: m.content })),
+        model,
+        messages: [{ role: "system", content: system }, ...history],
       }),
+      signal: AbortSignal.timeout(AI_TIMEOUT_MS),
     });
-    if (!r.ok) throw new Error(`Anthropic ${r.status}`);
-    const j = await r.json();
-    const text = j.content?.map((c) => c.text || "").join("").trim();
-    if (text) return text;
-    throw new Error("Empty Anthropic reply");
+  } catch (e) {
+    throw Object.assign(new Error(`OpenRouter unreachable: ${e.message}`), { retryKey: true });
   }
+  if (!r.ok) {
+    const data = await r.json().catch(() => ({}));
+    const msg = data?.error?.message || `OpenRouter HTTP ${r.status}`;
+    throw Object.assign(new Error(msg), {
+      status: r.status,
+      retryKey: [401, 402, 403].includes(r.status),
+      retryModel: [400, 404, 422].includes(r.status),
+    });
+  }
+  const j = await r.json().catch(() => ({}));
+  const msg = j.choices?.[0]?.message;
+  const text = textOf(msg?.content) || textOf(msg?.reasoning);
+  if (!text) throw Object.assign(new Error("OpenRouter returned an empty reply"), { retryModel: true });
+  return text;
+}
 
-  if (!keys.length) throw new Error("No API key configured on this server.");
-  const model = env.MODEL || "openrouter/free";
-  let lastErr = null;
-  for (const key of keys) {
-    const until = keyState.get(key) || 0;
-    if (until > Date.now()) continue;
-    try {
-      const r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${key}`,
-          "content-type": "application/json",
-          "x-title": "My Assistant",
-        },
-        body: JSON.stringify({
-          model,
-          messages: [{ role: "system", content: system }, ...history],
-        }),
-      });
-      if (!r.ok) {
-        if (r.status === 401 || r.status === 402 || r.status === 403 || r.status === 429 || r.status >= 500) {
+async function openRouterReply(env, system, history) {
+  const keys = parseKeys(env.OPENROUTER_API_KEYS || env.OPENROUTER_API_KEY);
+  if (!keys.length) return null;
+  for (const model of openRouterModels(env)) {
+    const now = Date.now();
+    // Resting keys go last but are still tried, so a full cooldown list can
+    // never turn every reply into an instant failure.
+    const order = keys
+      .map((key, i) => ({ key, i }))
+      .sort((a, b) => ((keyState.get(a.key) || 0) > now ? 1 : 0) - ((keyState.get(b.key) || 0) > now ? 1 : 0) || a.i - b.i);
+    let modelError = null;
+    for (const { key } of order) {
+      try {
+        const reply = await callOpenRouter(env, key, model, system, history);
+        keyState.delete(key);
+        return reply;
+      } catch (e) {
+        modelError = e;
+        if (e.retryKey) {
           keyState.set(key, Date.now() + KEY_COOLDOWN_MS);
+          console.warn(`OpenRouter key rested: ${e.message}`);
+        } else if (e.status === 429 || e.status >= 500) {
+          keyState.set(key, Date.now() + RATE_COOLDOWN_MS);
         }
-        lastErr = new Error(`OpenRouter ${r.status}`);
-        continue;
+        if (e.retryModel) break; // another key would hit the same model error
       }
-      const j = await r.json();
-      const text = j.choices?.[0]?.message?.content;
-      if (typeof text === "string" && text.trim()) return text;
-      lastErr = new Error("Empty reply from model");
+    }
+    if (modelError) console.warn(`OpenRouter model ${model} failed: ${modelError.message}`);
+  }
+  throw new Error("No OpenRouter model answered.");
+}
+
+async function anthropicReply(env, system, history) {
+  const r = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-api-key": env.ANTHROPIC_API_KEY,
+      "anthropic-version": "2023-06-01",
+    },
+    body: JSON.stringify({
+      model: anthropicModel(env),
+      max_tokens: 1024,
+      system,
+      messages: history.map((m) => ({
+        role: m.role === "assistant" ? "assistant" : "user",
+        content: m.content,
+      })),
+    }),
+    signal: AbortSignal.timeout(AI_TIMEOUT_MS),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j?.error?.message || `Anthropic ${r.status}`);
+  const text = textOf(j.content);
+  if (!text) throw new Error("Empty Anthropic reply");
+  return text;
+}
+
+// Keyless OpenAI-compatible fallback (the same provider used for images), so
+// users still get an answer when no configured key can serve the request.
+async function pollinationsReply(env, system, history) {
+  const token = env.POLLINATIONS_TOKEN || env.POLLINATIONS_API_KEY || "";
+  const r = await fetch(POLLINATIONS_URL, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify({
+      model: POLLINATIONS_MODEL,
+      messages: [{ role: "system", content: system }, ...history],
+    }),
+    signal: AbortSignal.timeout(AI_TIMEOUT_MS),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j?.error?.message || j?.error || `Fallback HTTP ${r.status}`);
+  const text = textOf(j?.choices?.[0]?.message?.content);
+  if (!text) throw new Error("Fallback returned an empty reply");
+  return text;
+}
+
+async function complete(env, system, history) {
+  const failures = [];
+
+  if (env.ANTHROPIC_API_KEY) {
+    try {
+      return await anthropicReply(env, system, history);
     } catch (e) {
-      keyState.set(key, Date.now() + KEY_COOLDOWN_MS);
-      lastErr = e;
+      failures.push(`Anthropic: ${e.message}`);
     }
   }
-  throw lastErr || new Error("All API keys are resting. Try again in a few minutes.");
+
+  try {
+    const reply = await openRouterReply(env, system, history);
+    if (reply) return reply;
+  } catch (e) {
+    failures.push(`OpenRouter: ${e.message}`);
+  }
+
+  if (env.ASSISTANT_FALLBACK !== "0") {
+    try {
+      return await pollinationsReply(env, system, history);
+    } catch (e) {
+      failures.push(`Free fallback: ${e.message}`);
+    }
+  }
+
+  const err = new Error(
+    failures.length ? failures.join(" | ") : "No AI provider is configured on this server."
+  );
+  err.chatCode = "no_provider";
+  throw err;
 }
 
 function imageUrl(prompt) {
@@ -245,6 +520,7 @@ async function handleApi(request, env, url) {
   const body = method === "POST" || method === "PATCH" || method === "PUT"
     ? await request.json().catch(() => ({}))
     : {};
+  await ensureSchema(env);
 
   if (path === "/api/auth/config" && method === "GET") {
     await ensureAdmin(env);
@@ -289,8 +565,6 @@ async function handleApi(request, env, url) {
     await ensureAdmin(env);
     if ((await users(env)) === 0)
       return json({ error: "This server has no accounts yet. Open Create account to make the first one." }, 409);
-    if (!env.SESSION_SECRET)
-      return json({ error: "Server is missing SESSION_SECRET. Add it in Cloudflare and redeploy." }, 500);
 
     const username = String(body.username || "").trim();
     const password = String(body.password || "");
@@ -320,6 +594,23 @@ async function handleApi(request, env, url) {
     return json({ username: user.username, avatar: row?.avatar || null, characters: AVATARS });
   }
 
+  // Diagnostics for the owner. Never returns secret values.
+  if (path === "/api/health" && method === "GET") {
+    const keys = parseKeys(env.OPENROUTER_API_KEYS || env.OPENROUTER_API_KEY);
+    return json({
+      ok: Boolean(env.ANTHROPIC_API_KEY || keys.length || env.ASSISTANT_FALLBACK !== "0"),
+      providers: {
+        anthropic: Boolean(env.ANTHROPIC_API_KEY),
+        anthropicModel: env.ANTHROPIC_API_KEY ? anthropicModel(env) : null,
+        openrouterKeys: keys.length,
+        openrouterModels: openRouterModels(env),
+        freeFallback: env.ASSISTANT_FALLBACK !== "0",
+      },
+      lastChatError,
+      time: new Date().toISOString(),
+    });
+  }
+
   if (path === "/api/me" && method === "PATCH") {
     const avatar = String(body.avatar || "");
     if (!AVATARS.includes(avatar)) return json({ error: "Unknown character." }, 400);
@@ -328,60 +619,171 @@ async function handleApi(request, env, url) {
   }
 
   if (path === "/api/history" && method === "GET") {
-    const rows = await env.DB.prepare("SELECT role, content FROM messages WHERE user_id=? ORDER BY id")
+    const wantId = Number(url.searchParams.get("conversation") || 0);
+    let convo;
+    let archived = false;
+    if (wantId) {
+      convo = await env.DB.prepare(
+        "SELECT id, title, archived_at FROM conversations WHERE id=? AND user_id=?"
+      )
+        .bind(wantId, user.id)
+        .first();
+      if (!convo) return json({ error: "Conversation not found." }, 404);
+      archived = Boolean(convo.archived_at);
+    } else {
+      convo = await activeConversation(env, user.id);
+    }
+    const rows = await env.DB.prepare(
+      "SELECT role, content FROM messages WHERE user_id=? AND conversation_id=? ORDER BY id"
+    )
+      .bind(user.id, convo.id)
+      .all();
+    return json({
+      messages: rows.results || [],
+      instructions: await getInstr(env, user.id),
+      conversation: { id: convo.id, title: convo.title, archived },
+    });
+  }
+
+  // Archive the current chat and start a clean session.
+  if ((path === "/api/new-session" || path === "/api/reset") && method === "POST") {
+    return json({ ok: true, ...(await startNewSession(env, user.id)) });
+  }
+
+  if (path === "/api/archive" && method === "GET") {
+    const rows = await env.DB.prepare(
+      `SELECT c.id, c.title, c.created_at, c.archived_at,
+        (SELECT COUNT(*) FROM messages m WHERE m.conversation_id=c.id) AS count,
+        (SELECT m.content FROM messages m WHERE m.conversation_id=c.id AND m.role='user' ORDER BY m.id LIMIT 1) AS preview
+       FROM conversations c
+       WHERE c.user_id=? AND c.archived_at IS NOT NULL
+       ORDER BY c.archived_at DESC, c.id DESC`
+    )
       .bind(user.id)
       .all();
-    return json({ messages: rows.results || [], instructions: await getInstr(env, user.id) });
+    return json({
+      conversations: (rows.results || []).map((r) => ({
+        ...r,
+        preview: String(r.preview || "").replace(/\s+/g, " ").slice(0, 120),
+      })),
+    });
+  }
+
+  const archiveMatch = path.match(/^\/api\/archive\/(\d+)(\/restore)?$/);
+
+  if (archiveMatch && method === "POST" && archiveMatch[2]) {
+    const id = Number(archiveMatch[1]);
+    const target = await env.DB.prepare("SELECT id FROM conversations WHERE id=? AND user_id=?")
+      .bind(id, user.id)
+      .first();
+    if (!target) return json({ error: "Conversation not found." }, 404);
+    const current = await findActiveConversation(env, user.id);
+    if (current && current.id !== id) {
+      const count =
+        (await env.DB.prepare("SELECT count(*) c FROM messages WHERE conversation_id=?").bind(current.id).first())
+          ?.c || 0;
+      if (count > 0) {
+        await env.DB.prepare(
+          "UPDATE conversations SET archived_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP WHERE id=?"
+        )
+          .bind(current.id)
+          .run();
+      } else {
+        await env.DB.prepare("DELETE FROM conversations WHERE id=?").bind(current.id).run();
+      }
+    }
+    await env.DB.prepare("UPDATE conversations SET archived_at=NULL, updated_at=CURRENT_TIMESTAMP WHERE id=?")
+      .bind(id)
+      .run();
+    return json({ ok: true, conversation: id });
+  }
+
+  if (archiveMatch && method === "DELETE" && !archiveMatch[2]) {
+    const id = Number(archiveMatch[1]);
+    const convo = await env.DB.prepare(
+      "SELECT id FROM conversations WHERE id=? AND user_id=? AND archived_at IS NOT NULL"
+    )
+      .bind(id, user.id)
+      .first();
+    if (!convo) return json({ error: "Archived conversation not found." }, 404);
+    await env.DB.prepare("DELETE FROM messages WHERE user_id=? AND conversation_id=?").bind(user.id, id).run();
+    await env.DB.prepare("DELETE FROM conversations WHERE id=?").bind(id).run();
+    return json({ ok: true });
   }
 
   if (path === "/api/chat" && method === "POST") {
     const text = String(body.message || "").trim();
     if (!text) return json({ error: "Empty message" }, 400);
 
-    await env.DB.prepare("INSERT INTO messages (user_id, role, content) VALUES (?, 'user', ?)")
-      .bind(user.id, text)
+    const convo = await activeConversation(env, user.id);
+    await env.DB.prepare("INSERT INTO messages (user_id, role, content, conversation_id) VALUES (?, 'user', ?, ?)")
+      .bind(user.id, text, convo.id)
+      .run();
+    await env.DB.prepare(
+      "UPDATE conversations SET title=?, updated_at=CURRENT_TIMESTAMP WHERE id=? AND title='New chat'"
+    )
+      .bind(titleOf(text), convo.id)
       .run();
     const rows = await env.DB.prepare(
-      "SELECT role, content FROM messages WHERE user_id=? ORDER BY id DESC LIMIT 40"
+      "SELECT role, content FROM messages WHERE user_id=? AND conversation_id=? ORDER BY id DESC LIMIT 40"
     )
-      .bind(user.id)
+      .bind(user.id, convo.id)
       .all();
     const history = (rows.results || []).slice().reverse();
 
     try {
       const reply = await complete(env, await systemFor(env, user.id), history);
-      await env.DB.prepare("INSERT INTO messages (user_id, role, content) VALUES (?, 'assistant', ?)")
-        .bind(user.id, reply)
+      await env.DB.prepare(
+        "INSERT INTO messages (user_id, role, content, conversation_id) VALUES (?, 'assistant', ?, ?)"
+      )
+        .bind(user.id, reply, convo.id)
         .run();
       return json({ reply });
     } catch (e) {
       await env.DB.prepare(
-        "DELETE FROM messages WHERE id = (SELECT MAX(id) FROM messages WHERE user_id=?)"
+        "DELETE FROM messages WHERE id = (SELECT MAX(id) FROM messages WHERE user_id=? AND conversation_id=?)"
       )
-        .bind(user.id)
+        .bind(user.id, convo.id)
         .run();
+      await env.DB.prepare(
+        "UPDATE conversations SET title='New chat' WHERE id=? AND NOT EXISTS (SELECT 1 FROM messages WHERE conversation_id=?)"
+      )
+        .bind(convo.id, convo.id)
+        .run();
+      lastChatError = { message: String(e.message || e).slice(0, 500), at: new Date().toISOString() };
       console.error("chat error:", e.message || e);
-      return json({ error: "The assistant could not answer. Try again." }, 500);
+      return json(
+        {
+          error: /no ai provider|not configured/i.test(String(e.message))
+            ? "No AI provider is configured on the server."
+            : "The assistant could not answer. All AI providers are busy or unavailable.",
+          detail: String(e.message || e).slice(0, 300),
+        },
+        502
+      );
     }
   }
 
   if (path === "/api/image" && method === "POST") {
     const prompt = String(body.prompt || "").trim().slice(0, 500);
     if (!prompt) return json({ error: "Describe the image you want." }, 400);
+    const convo = await activeConversation(env, user.id);
     const urlImg = imageUrl(prompt);
     const alt = prompt.replace(/[[\]]/g, " ").replace(/\s+/g, " ").trim();
-    await env.DB.prepare("INSERT INTO messages (user_id, role, content) VALUES (?, 'user', ?)")
-      .bind(user.id, "/image " + prompt)
+    await env.DB.prepare("INSERT INTO messages (user_id, role, content, conversation_id) VALUES (?, 'user', ?, ?)")
+      .bind(user.id, "/image " + prompt, convo.id)
       .run();
-    await env.DB.prepare("INSERT INTO messages (user_id, role, content) VALUES (?, 'assistant', ?)")
-      .bind(user.id, `![${alt}](${urlImg})`)
+    await env.DB.prepare(
+      "UPDATE conversations SET title=?, updated_at=CURRENT_TIMESTAMP WHERE id=? AND title='New chat'"
+    )
+      .bind(titleOf("/image " + prompt), convo.id)
+      .run();
+    await env.DB.prepare(
+      "INSERT INTO messages (user_id, role, content, conversation_id) VALUES (?, 'assistant', ?, ?)"
+    )
+      .bind(user.id, `![${alt}](${urlImg})`, convo.id)
       .run();
     return json({ url: urlImg, prompt });
-  }
-
-  if (path === "/api/reset" && method === "POST") {
-    await env.DB.prepare("DELETE FROM messages WHERE user_id=?").bind(user.id).run();
-    return json({ ok: true });
   }
 
   if (path === "/api/settings" && method === "PUT") {

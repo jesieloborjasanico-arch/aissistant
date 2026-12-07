@@ -1,5 +1,5 @@
 /* My Assistant service worker: app shell cache, never caches the API. */
-const CACHE = "assistant-v5";
+const CACHE = "assistant-v8";
 const PRECACHE = [
   "/manifest.webmanifest",
   "/icon-192.png",
