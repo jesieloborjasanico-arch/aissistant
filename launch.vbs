@@ -5,9 +5,12 @@ Dim sh, base, nodeExe, browser, url, serverOnly, i, up, fso
 Set sh = CreateObject("WScript.Shell")
 Set fso = CreateObject("Scripting.FileSystemObject")
 
-base = "C:\Users\jesie\Desktop\jakedev"
-nodeExe = "C:\Program Files\nodejs\node.exe"
-browser = "C:\Program Files\Google\Chrome\Application\chrome.exe"
+base = fso.GetParentFolderName(WScript.ScriptFullName)
+nodeExe = sh.ExpandEnvironmentStrings("%ProgramFiles%\nodejs\node.exe")
+browser = sh.ExpandEnvironmentStrings("%ProgramFiles%\Google\Chrome\Application\chrome.exe")
+If Not fso.FileExists(browser) Then browser = sh.ExpandEnvironmentStrings("%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe")
+If Not fso.FileExists(browser) Then browser = "chrome.exe"
+If Not fso.FileExists(nodeExe) Then nodeExe = "node.exe"
 url = "http://localhost:3000/"
 serverOnly = False
 

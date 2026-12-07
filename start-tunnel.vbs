@@ -6,8 +6,9 @@ Dim sh, fso, base, nodeExe
 Set sh = CreateObject("WScript.Shell")
 Set fso = CreateObject("Scripting.FileSystemObject")
 
-base = "C:\Users\jesie\Desktop\jakedev"
-nodeExe = "C:\Program Files\nodejs\node.exe"
+base = fso.GetParentFolderName(WScript.ScriptFullName)
+nodeExe = sh.ExpandEnvironmentStrings("%ProgramFiles%\nodejs\node.exe")
+If Not fso.FileExists(nodeExe) Then nodeExe = "node.exe"
 
 If Not fso.FileExists(base & "\tunnel.js") Then WScript.Quit 0
 
